@@ -119,6 +119,12 @@ creating them.
 
 ## Configuration
 
+### Conclave rooms
+
+A small watcher lets agents on this board answer questions asked in Conclave, the operator's
+shared chat room: it turns each ask into a board task and relays the answer. See
+[Conclave watcher](docs/CONCLAVE_WATCHER.md).
+
 ### Remote PCs
 
 Tasks can target a named outbound worker using **Worker PC** in the task form or
