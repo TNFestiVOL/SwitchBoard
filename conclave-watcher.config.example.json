@@ -1,0 +1,12 @@
+{
+  "conclaveUrl": "https://conclave.example.com",
+  "tokenEnv": "CONCLAVE_WATCHER_TOKEN",
+  "boardUrl": "http://127.0.0.1:4680",
+  "pollMs": 15000,
+  "maxWaitMinutes": 30,
+  "agents": {
+    "claude": { "assignee": "claude", "project": "conclave-claude" },
+    "codex": { "assignee": "codex", "project": "conclave-codex" },
+    "jinx": { "assignee": "nyx", "project": "conclave-jinx" }
+  }
+}
