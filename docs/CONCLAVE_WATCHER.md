@@ -36,8 +36,9 @@ npm run conclave-watcher -- conclave-watcher.config.json
 - The task title is `Conclave: <room> #<message>`; a follow-up adds `(follow-up N)`.
 - The description is the prompt Conclave built (the room so far and the room's rules) plus one
   instruction: the summary passed to `finish_task` is the reply.
-- When the task reaches `review`, the watcher posts the assignee's last comment to the room and
-  marks the task `done`.
+- When the task reaches `review`, the watcher posts the task's last comment to the room and marks
+  the task `done`, provided that comment is the assignee's (which is what `finish_task` leaves).
+  A run that ends without calling `finish_task` is reported as having given no answer.
 - `PASS: <why>` as the whole summary is recorded in the room as a pass.
 
 ## When things go wrong
@@ -50,6 +51,7 @@ npm run conclave-watcher -- conclave-watcher.config.json
 | The board refuses the task (unknown project) | The room is told why; the ask is not retried |
 | The run fails or times out (`needs_human`) | The room is told, with the last comment; the task stays on the board |
 | No result after `maxWaitMinutes` | The room is told; the task stays on the board |
+| The room cannot be told about a failure | The watcher keeps the failure and retries; a late finish is not posted as an answer |
 | The operator stops waiting in Conclave | The watcher drops the task; a late answer is not posted |
 
 Conclave shows "Switchboard offline" when the watcher has not polled for two minutes.

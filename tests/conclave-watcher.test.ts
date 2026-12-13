@@ -22,6 +22,7 @@ class FakeConclave implements ConclaveClient {
   failures: { ask: Ask; error: string }[] = [];
   down = false;
   replyDown = false;
+  failDown = false;
   gone = false;
   async pending() { if (this.down) throw new Error('offline'); return this.asks; }
   async reply(a: Ask, text: string) {
@@ -31,7 +32,7 @@ class FakeConclave implements ConclaveClient {
     this.replies.push({ ask: a, text });
     return 'posted' as const;
   }
-  async fail(a: Ask, error: string) { this.failures.push({ ask: a, error }); this.asks = this.asks.filter(x => x.id !== a.id); }
+  async fail(a: Ask, error: string) { if (this.failDown) throw new Error('offline'); this.failures.push({ ask: a, error }); this.asks = this.asks.filter(x => x.id !== a.id); }
 }
 
 class FakeBoard implements BoardClient {
@@ -94,8 +95,8 @@ describe('watcher', () => {
     t.conclave.asks = [ask({ id: 'cv-room_1-jinx-4-2', agent: 'jinx', kind: 'followup', round: 2 })];
     await t.watcher.tick();
     expect(t.board.tasks.get(1)!.input.title).toBe('Conclave: Design #4 (follow-up 2)');
+    t.board.finish(1, 'nyx', 'progress note');
     t.board.finish(1, 'nyx', 'PASS: nothing to add');
-    t.board.tasks.get(1)!.comments.push({ author: 'human', body: 'thanks' });
     await t.watcher.tick();
     expect(t.conclave.replies[0].text).toBe('PASS: nothing to add');
   });
@@ -166,7 +167,38 @@ describe('watcher', () => {
     await t.watcher.tick();
     t.board.tasks.get(3)!.status = 'review'; // finished with no comment at all
     await t.watcher.tick();
-    expect(t.conclave.failures[4].error).toBe('The agent finished without writing an answer.');
+    expect(t.conclave.failures[4].error).toBe('The agent finished without writing an answer (board task 3).');
+    expect(t.watcher.inFlight).toBe(0);
+  });
+
+  it('does not pass off the board\'s own note, or a progress comment, as the agent\'s answer', async () => {
+    const t = setup();
+    t.conclave.asks = [ask()];
+    await t.watcher.tick();
+    // What the dispatcher leaves when a run exits cleanly without calling finish_task.
+    t.board.finish(1, 'codex', 'Looking at the options now.', 'in_progress');
+    t.board.finish(1, 'human', 'Run 7 (codex) succeeded but did not update the board. Output tail:\n...', 'review');
+    await t.watcher.tick();
+    expect(t.conclave.replies).toEqual([]);
+    expect(t.board.done).toEqual([]);
+    expect(t.conclave.failures[0].error).toMatch(/^The agent finished without writing an answer \(board task 1\): Run 7 \(codex\) succeeded but did not update the board/);
+  });
+
+  it('keeps a give-up until the room has been told, and never turns it into an answer', async () => {
+    const t = setup(60_000);
+    t.conclave.asks = [ask()];
+    await t.watcher.tick();
+    t.advance(61_000);
+    t.conclave.failDown = true;
+    await t.watcher.tick(); // timed out, but the room could not be told
+    expect(t.watcher.inFlight).toBe(1);
+    t.board.finish(1, 'codex', 'A late answer');
+    await t.watcher.tick(); // still cannot tell the room; the late finish is not relayed
+    expect(t.conclave.replies).toEqual([]);
+    t.conclave.failDown = false;
+    await t.watcher.tick();
+    expect(t.conclave.failures.map(f => f.error)).toEqual(['No answer after 1 minutes (board task 1 is still "ready").']);
+    expect(t.conclave.replies).toEqual([]);
     expect(t.watcher.inFlight).toBe(0);
   });
 

@@ -60,11 +60,14 @@ export interface WatcherOptions {
 const ANSWERING = `---
 How to answer: your reply to the room is the summary you pass to finish_task. Put your whole answer there, in Markdown, or the single line "PASS: <why>" if you have nothing that would change the outcome. Do not post it anywhere else, do not create or change files, and do not hand this task to another agent.`;
 
+/** A task the watcher is waiting on. `failure` is set once it has given up and still has to tell the room. */
+interface Tracked { ask: Ask; taskId: number; since: number; failure?: string }
+
 const brief = (text: string, max = 600) => (text.length > max ? `${text.slice(0, max)}…` : text);
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 export class Watcher {
-  private tracked = new Map<string, { ask: Ask; taskId: number; since: number }>();
+  private tracked = new Map<string, Tracked>();
   private now: () => number;
   private log: (line: string) => void;
 
@@ -117,19 +120,26 @@ export class Watcher {
     }
   }
 
-  private async collect(id: string, t: { ask: Ask; taskId: number; since: number }): Promise<void> {
+  private async collect(id: string, t: Tracked): Promise<void> {
+    // Already given up on: only the report is outstanding. A late finish must not turn into an answer.
+    if (t.failure) { await this.giveUp(id, t, t.failure); return; }
     let task: BoardTask;
     try {
       task = await this.board.getTask(t.taskId);
     } catch (e) {
-      if (!(e instanceof BoardUnreachable)) { this.tracked.delete(id); await this.report(t.ask, `Switchboard lost task ${t.taskId}: ${message(e)}`); }
+      if (!(e instanceof BoardUnreachable)) await this.giveUp(id, t, `Switchboard lost task ${t.taskId}: ${message(e)}`);
       return;
     }
     const assignee = this.opts.agents[t.ask.agent].assignee;
-    const last = task.comments.filter(c => c.author === assignee).at(-1) ?? task.comments.at(-1);
+    const last = task.comments.at(-1);
 
     if (task.status === 'review' || task.status === 'done') {
-      if (!last?.body.trim()) { this.tracked.delete(id); await this.report(t.ask, 'The agent finished without writing an answer.'); return; }
+      // finish_task leaves the agent's summary as the last comment. Anything else there (the board's
+      // note that the run ended without updating the task, or nothing at all) is not an answer.
+      if (last?.author !== assignee || !last.body.trim()) {
+        await this.giveUp(id, t, `The agent finished without writing an answer (board task ${t.taskId})${last?.body.trim() ? `: ${brief(last.body.trim())}` : '.'}`);
+        return;
+      }
       try {
         const outcome = await this.conclave.reply(t.ask, last.body.trim());
         this.log(`${t.ask.agent}: answer from task ${t.taskId} ${outcome === 'posted' ? 'posted' : 'was no longer wanted'}`);
@@ -141,17 +151,27 @@ export class Watcher {
       this.tracked.delete(id);
       if (task.status === 'review') await this.board.markDone(t.taskId).catch(e => this.log(`Could not mark task ${t.taskId} done (${message(e)})`));
     } else if (task.status === 'needs_human') {
-      this.tracked.delete(id);
-      await this.report(t.ask, `The run did not finish (board task ${t.taskId}): ${brief(last?.body.trim() || 'no detail was recorded')}`);
+      await this.giveUp(id, t, `The run did not finish (board task ${t.taskId}): ${brief(last?.body.trim() || 'no detail was recorded')}`);
     } else if (this.now() - t.since > this.opts.maxWaitMs) {
-      this.tracked.delete(id);
-      await this.report(t.ask, `No answer after ${Math.round(this.opts.maxWaitMs / 60_000)} minutes (board task ${t.taskId} is still "${task.status}").`);
+      await this.giveUp(id, t, `No answer after ${Math.round(this.opts.maxWaitMs / 60_000)} minutes (board task ${t.taskId} is still "${task.status}").`);
     }
   }
 
-  /** Tells the room an agent could not answer. If that cannot be delivered, the ask simply comes round again. */
-  private async report(ask: Ask, error: string): Promise<void> {
+  /** Stops waiting on a task. It stays tracked until the room has been told, so the decision is not lost or reversed. */
+  private async giveUp(id: string, t: Tracked, error: string): Promise<void> {
+    t.failure = error;
+    if (await this.report(t.ask, error)) this.tracked.delete(id);
+  }
+
+  /** Tells the room an agent could not answer. False when the room could not be told. */
+  private async report(ask: Ask, error: string): Promise<boolean> {
     this.log(`${ask.agent}: ${error}`);
-    await this.conclave.fail(ask, error).catch(e => this.log(`Could not report that to Conclave (${message(e)})`));
+    try {
+      await this.conclave.fail(ask, error);
+      return true;
+    } catch (e) {
+      this.log(`Could not report that to Conclave (${message(e)}); will try again`);
+      return false;
+    }
   }
 }
