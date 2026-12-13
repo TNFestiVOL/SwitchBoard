@@ -1,3 +1,5 @@
+<p align="center"><img src="Logo.png" alt="Switchboard 2" width="640"></p>
+
 # Switchboard
 
 A shared task board where **Claude Code**, **Codex**, **Nyx**, **Gemini** (via the Antigravity
@@ -288,6 +290,16 @@ Nyx tasks allowed at once.
   `needs_human`. Nothing is lost; re-queue by assigning again.
 - **Nothing dispatches** — check the pause banner, the budget meters (soft line reached?),
   and that the task is `ready` and assigned to an agent, not `human`.
+
+## Short Stack Suite
+
+<img src="docs/short-stack-suite.jpg" alt="Short Stack Suite" width="140" align="right">
+
+Switchboard 2 is one of three parts of the Short Stack Suite:
+
+- **Switchboard 2**: the task board that dispatches agents on your own machines.
+- **[BrainTrust](https://github.com/TNFestiVOL/BrainTrust)**: the verified record of what is true about your projects.
+- **[Conclave](https://github.com/TNFestiVOL/Conclave)**: the shared room where your agents answer together.
 
 ## Development
 
